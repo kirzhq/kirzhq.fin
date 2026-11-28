@@ -1,19 +1,29 @@
 const input = document.getElementById('token');
 const status = document.getElementById('status');
+const form = document.getElementById('form');
 
 chrome.storage.local.get('finToken').then(({ finToken }) => {
-  if (finToken) { input.placeholder = 'Сохранён'; status.textContent = 'Токен сохранён.'; }
+  if (finToken) input.placeholder = 'Сохранён';
+  status.textContent = finToken ? 'Токен сохранён. Можно проверить подключение.' : 'Токен .fin ещё не настроен.';
 });
 
-document.getElementById('form').addEventListener('submit', async (event) => {
+form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const value = input.value.trim();
-  if (value) await chrome.storage.local.set({ finToken: value });
-  input.value = '';
   status.className = '';
   status.textContent = 'Проверяю…';
-  chrome.runtime.sendMessage({ type: 'categories', kind: 'EXPENSE' }, (answer) => {
-    status.className = answer && answer.ok ? 'ok' : 'bad';
-    status.textContent = answer && answer.ok ? `Готово: fin ответил, категорий ${answer.data.length}.` : (answer ? answer.error : 'Не удалось проверить');
-  });
+  const submit = form.querySelector('button');
+  submit.disabled = true;
+  try {
+    const candidate = input.value.trim();
+    input.value = '';
+    const answer = await chrome.runtime.sendMessage({ type: 'connect', candidate });
+    status.className = answer.ok ? 'ok' : 'bad';
+    status.textContent = answer.ok ? `.fin подключён. Доступно категорий расходов: ${answer.data.length}.` : answer.error;
+    if (answer.ok) input.placeholder = 'Сохранён';
+  } catch {
+    status.className = 'bad';
+    status.textContent = 'Расширение не отвечает. Откройте его настройки заново.';
+  } finally {
+    submit.disabled = false;
+  }
 });

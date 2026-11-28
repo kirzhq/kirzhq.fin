@@ -9,13 +9,21 @@ async function token() {
   return finToken;
 }
 
-async function call(path, init = {}) {
-  const response = await fetch(`${FIN}${path}`, {
-    ...init,
-    credentials: 'omit',
-    redirect: 'error',
-    headers: { Authorization: `Bearer ${await token()}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-  });
+async function call(path, init = {}, candidate = '') {
+  const finToken = candidate || await token();
+  let response;
+  try {
+    response = await fetch(`${FIN}${path}`, {
+      ...init,
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+      headers: { Authorization: `Bearer ${finToken}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error('Сервер .fin не ответил вовремя. Попробуйте ещё раз.');
+    throw new Error('Не удалось открыть fin.kirzhq.ru. Проверьте, открывается ли сайт в Chrome.');
+  }
   if (response.status === 401) throw new Error('fin не принял токен. Проверьте его в настройках расширения.');
   if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
@@ -35,6 +43,14 @@ const handlers = {
 };
 
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  if (message?.type === 'connect' && _sender.url === chrome.runtime.getURL('options.html')) {
+    const candidate = message.candidate;
+    call('/categories?type=EXPENSE', {}, candidate).then(async (data) => {
+      if (candidate) await chrome.storage.local.set({ finToken: candidate });
+      reply({ ok: true, data });
+    }).catch((error) => reply({ ok: false, error: error.message }));
+    return true;
+  }
   const handler = Object.hasOwn(handlers, message?.type) && handlers[message.type];
   if (!handler) return false;
   handler(message)

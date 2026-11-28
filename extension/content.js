@@ -5,7 +5,9 @@
   const FOOD = 'Еда';
   const FOOD_SUBCATEGORIES = ['Продукты', 'Доставка из ресторанов', 'Доставка из магазина', 'Ресторан', 'Перекус', 'Готовая еда'];
   const sent = new Set();
+  const checked = new Set();
   const rows = new WeakMap();
+  const buttons = new WeakMap();
   const ask = async (message) => {
     try { return await chrome.runtime.sendMessage(message); }
     catch { return { ok: false, error: 'Перезагрузите страницу банка и попробуйте снова.' }; }
@@ -24,39 +26,112 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    .fin-pill { border: 0; align-self: center; flex: none; display: inline-flex; align-items: center; margin-left: 10px; padding: 3px 9px; border-radius: 999px;
-      font: 500 12px/1.4 system-ui, -apple-system, sans-serif; background: #2C52D1; color: #fff; cursor: pointer; white-space: nowrap; }
-    .fin-pill:hover { background: #3F63E0; }
-    .fin-pill:focus-visible { outline: 2px solid #7D9BFF; outline-offset: 2px; }
-    .fin-pill.fin-sent { background: transparent; color: #4CC48A; border: 1px solid currentColor; cursor: default; }`;
+    .fin-operation-action {
+      appearance: none;
+      border: 0;
+      border-radius: 8px;
+      align-self: center;
+      flex: none;
+      min-block-size: 28px;
+      padding: 4px 8px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 20px;
+      background: transparent;
+      color: inherit;
+      opacity: .76;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .fin-operation-action:enabled:hover,
+    .fin-operation-action:enabled:focus-visible {
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      opacity: 1;
+    }
+    .fin-operation-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .fin-operation-action:disabled { opacity: .86; font-weight: 600; cursor: default; }
+    .fin-operation-action--alfa { margin-inline-start: 6px; }
+
+    /* T-Bank renders its hover actions inside the operation. Reserve space outside it. */
+    .fin-operation-list-item {
+      position: relative;
+      box-sizing: border-box;
+      padding-inline-end: 96px;
+      isolation: isolate;
+    }
+    .fin-operation-list-item > .fin-operation-action--tbank {
+      position: absolute;
+      inset-inline-end: 4px;
+      inset-block-start: 50%;
+      transform: translateY(-50%);
+      z-index: 1;
+    }
+    .fin-operation-list-item [data-qa-type="atom-operations-feed-operation-root"] { isolation: isolate; }`;
   document.head.appendChild(style);
 
   function stop(event) { event.preventDefault(); event.stopPropagation(); }
 
   function decorate() {
+    const activeItems = new Set();
+    const unchecked = new Set();
     for (const cell of document.querySelectorAll(CELL)) {
-      let pill = cell.querySelector('.fin-pill');
-      if (!cell.dataset.finOperation) { pill?.remove(); continue; }
-      const operation = JSON.parse(cell.dataset.finOperation);
-      if (!pill) {
-        pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'fin-pill';
-        for (const type of ['pointerdown', 'mousedown', 'mouseup', 'keydown', 'keyup']) {
-          pill.addEventListener(type, (event) => event.stopPropagation());
-        }
-        pill.addEventListener('click', (event) => {
-          stop(event);
-          if (event.isTrusted) void open(cell);
-        });
-        (cell.querySelector('[data-test-id="operation-cell-addon"]') || cell).appendChild(pill);
+      const listItem = bank === 'tbank' ? cell.closest('li') : null;
+      let button = buttons.get(cell);
+      if (!cell.dataset.finOperation || (bank === 'tbank' && !listItem)) {
+        button?.remove();
+        continue;
       }
-      const done = sent.has(identity(cell, operation));
-      const label = done ? '✓ В fin' : 'В fin';
-      if (pill.textContent !== label) pill.textContent = label;
-      pill.classList.toggle('fin-sent', done);
-      pill.disabled = done;
+      const operation = JSON.parse(cell.dataset.finOperation);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'fin-operation-action fin-operation-action--' + bank;
+        for (const type of ['pointerdown', 'mousedown', 'mouseup', 'keydown', 'keyup']) {
+          button.addEventListener(type, (event) => event.stopPropagation());
+        }
+        button.addEventListener('click', (event) => {
+          stop(event);
+          if (event.isTrusted && cell.dataset.finOperation && cell.isConnected) void open(cell);
+        });
+        buttons.set(cell, button);
+      }
+      if (listItem) {
+        activeItems.add(listItem);
+        listItem.classList.add('fin-operation-list-item');
+        // A virtual list item can be reused with a different operation element.
+        const previous = listItem.querySelector(':scope > .fin-operation-action--tbank');
+        if (previous && previous !== button) previous.remove();
+        if (button.parentElement !== listItem) listItem.appendChild(button);
+      } else {
+        const addon = cell.querySelector('[data-test-id="operation-cell-addon"]') || cell;
+        if (button.parentElement !== addon) addon.appendChild(button);
+      }
+      const externalId = identity(cell, operation);
+      const done = sent.has(externalId);
+      const label = done ? '✓ Добавлено' : 'В fin';
+      if (button.textContent !== label) button.textContent = label;
+      button.disabled = done;
+      if (operation.id && !done && !checked.has(externalId)) unchecked.add(externalId);
     }
+    if (bank === 'tbank') {
+      for (const item of document.querySelectorAll('.fin-operation-list-item')) {
+        if (activeItems.has(item)) continue;
+        item.classList.remove('fin-operation-list-item');
+        item.querySelector(':scope > .fin-operation-action--tbank')?.remove();
+      }
+    }
+    if (unchecked.size) void checkImported([...unchecked]);
+  }
+
+  async function checkImported(ids) {
+    ids.forEach((id) => checked.add(id));
+    for (let start = 0; start < ids.length; start += 500) {
+      const result = await ask({ type: 'known', ids: ids.slice(start, start + 500) });
+      if (!result?.ok) break;
+      result.data.forEach((id) => sent.add(id));
+    }
+    decorate();
   }
 
   let queued = false;
@@ -165,7 +240,11 @@
       if (!currentKind) return;
       const [list, suggestion] = await Promise.all([ask({ type: 'categories', kind: currentKind }), currentKind === 'EXPENSE' ? ask({ type: 'suggestion', description: operation.title }) : null]);
       if (version !== revision || !dialogHost.isConnected) return;
-      if (!list || !list.ok) { select.innerHTML = '<option value="">Нет связи с fin</option>'; showError(list ? list.error : 'Расширение не отвечает'); return; }
+      if (!list?.ok) {
+        select.replaceChildren(new Option('Категории недоступны', ''));
+        showError(list?.error || 'Расширение не отвечает. Перезагрузите страницу.');
+        return;
+      }
       showError('');
       select.replaceChildren(new Option('Выберите…', ''), ...list.data.map((name) => new Option(name, name)));
       const suggested = suggestion && suggestion.ok && suggestion.data ? suggestion.data : null;
