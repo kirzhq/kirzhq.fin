@@ -1,0 +1,229 @@
+// The same confirmation form is used by both bank adapters.
+(() => {
+  const bank = location.hostname === 'web.alfabank.ru' ? 'alfa' : 'tbank';
+  const CELL = bank === 'alfa' ? '[data-test-id="operation-cell"]' : '[data-qa-type="atom-operations-feed-operation-root"]';
+  const FOOD = 'Еда';
+  const FOOD_SUBCATEGORIES = ['Продукты', 'Доставка из ресторанов', 'Доставка из магазина', 'Ресторан', 'Перекус', 'Готовая еда'];
+  const sent = new Set();
+  const rows = new WeakMap();
+  const ask = async (message) => {
+    try { return await chrome.runtime.sendMessage(message); }
+    catch { return { ok: false, error: 'Перезагрузите страницу банка и попробуйте снова.' }; }
+  };
+
+  function identity(cell, operation) {
+    if (operation.id) return bank + ':' + operation.id;
+    const signature = cell.dataset.finOperation;
+    let record = rows.get(cell);
+    if (!record || record.signature !== signature) {
+      record = { signature, key: bank + ':row:' + crypto.randomUUID() };
+      rows.set(cell, record);
+    }
+    return record.key;
+  }
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .fin-pill { border: 0; align-self: center; flex: none; display: inline-flex; align-items: center; margin-left: 10px; padding: 3px 9px; border-radius: 999px;
+      font: 500 12px/1.4 system-ui, -apple-system, sans-serif; background: #2C52D1; color: #fff; cursor: pointer; white-space: nowrap; }
+    .fin-pill:hover { background: #3F63E0; }
+    .fin-pill:focus-visible { outline: 2px solid #7D9BFF; outline-offset: 2px; }
+    .fin-pill.fin-sent { background: transparent; color: #4CC48A; border: 1px solid currentColor; cursor: default; }`;
+  document.head.appendChild(style);
+
+  function stop(event) { event.preventDefault(); event.stopPropagation(); }
+
+  function decorate() {
+    for (const cell of document.querySelectorAll(CELL)) {
+      let pill = cell.querySelector('.fin-pill');
+      if (!cell.dataset.finOperation) { pill?.remove(); continue; }
+      const operation = JSON.parse(cell.dataset.finOperation);
+      if (!pill) {
+        pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'fin-pill';
+        for (const type of ['pointerdown', 'mousedown', 'mouseup', 'keydown', 'keyup']) {
+          pill.addEventListener(type, (event) => event.stopPropagation());
+        }
+        pill.addEventListener('click', (event) => {
+          stop(event);
+          if (event.isTrusted) void open(cell);
+        });
+        (cell.querySelector('[data-test-id="operation-cell-addon"]') || cell).appendChild(pill);
+      }
+      const done = sent.has(identity(cell, operation));
+      const label = done ? '✓ В fin' : 'В fin';
+      if (pill.textContent !== label) pill.textContent = label;
+      pill.classList.toggle('fin-sent', done);
+      pill.disabled = done;
+    }
+  }
+
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => { queued = false; decorate(); }, 150);
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-fin-operation'] });
+  decorate();
+
+  // ---------- form ----------
+  let host = null;
+
+  function close() { if (host) { host.remove(); host = null; } }
+
+  async function open(cell) {
+    const operation = JSON.parse(cell.dataset.finOperation);
+    const externalId = identity(cell, operation);
+    if (sent.has(externalId)) return;
+    close();
+    host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'closed' });
+    document.body.appendChild(host);
+    const kind = ['INCOME', 'EXPENSE'].includes(operation.direction) ? operation.direction : '';
+    const rubles = ['RUB', 'RUR', '₽', '643'].includes(String(operation.currency || '').toUpperCase());
+    root.innerHTML = `
+      <style>
+        :host { all: initial; }
+        dialog { padding: 0; border: 0; background: transparent; color: inherit; }
+        dialog::backdrop { background: rgba(0,0,0,.5); }
+        .scrim { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 16px;
+          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #ECEEF0; }
+        form { box-sizing: border-box; max-height: 90vh; overflow: auto; width: min(420px, 100%); background: #171A1D; border: 1px solid #2A2F33; border-radius: 16px; padding: 20px; display: grid; gap: 12px;
+          box-shadow: 0 16px 40px rgba(0,0,0,.4); }
+        h2 { margin: 0; font-size: 17px; font-weight: 600; }
+        .sub { margin: -6px 0 0; color: #9BA1A8; font-size: 13px; }
+        label { display: grid; gap: 5px; font-size: 13px; color: #9BA1A8; }
+        input, select { font: inherit; color: #ECEEF0; background: #101214; border: 1px solid #2A2F33; border-radius: 10px; padding: 9px 11px; width: 100%; box-sizing: border-box; }
+        input:focus, select:focus { outline: 2px solid #7D9BFF; outline-offset: 0; border-color: transparent; }
+        .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+        .seg { display: inline-flex; background: #1E2225; border-radius: 10px; padding: 3px; gap: 2px; justify-self: start; }
+        .seg button { border: 0; background: none; color: #9BA1A8; font: inherit; font-weight: 500; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+        .seg button[aria-pressed="true"] { background: #2A2F33; color: #ECEEF0; }
+        .error { margin: 0; color: #FF6B52; font-size: 13px; }
+        .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+        .btn { font: inherit; font-weight: 600; border-radius: 10px; padding: 9px 16px; border: 1px solid #2A2F33; background: none; color: #ECEEF0; cursor: pointer; }
+        .btn.primary { background: #7D9BFF; color: #0D1120; border-color: #7D9BFF; }
+        .btn:disabled { opacity: .5; cursor: default; }
+        [hidden] { display: none !important; }
+      </style>
+      <dialog aria-labelledby="fin-dialog-title"><div class="scrim">
+        <form novalidate>
+          <h2 id="fin-dialog-title">Добавить операцию в .fin</h2>
+          <p class="sub"></p>
+          <div class="seg" role="group" aria-label="Тип">
+            <button type="button" data-kind="EXPENSE">Расход</button>
+            <button type="button" data-kind="INCOME">Доход</button>
+          </div>
+          <div class="two">
+            <label>Сумма, ₽<input name="amount" inputmode="decimal" autocomplete="off"></label>
+            <label>Дата<input name="date" type="date"></label>
+          </div>
+          <label>Категория<select name="category"><option value="">Загружаем…</option></select></label>
+          <label class="food" hidden>Что именно<select name="food">${FOOD_SUBCATEGORIES.map((name) => `<option>${name}</option>`).join('')}</select></label>
+          <label>Комментарий<input name="description" maxlength="255" autocomplete="off"></label>
+          <p class="error" role="alert" hidden></p>
+          <div class="actions">
+            <button type="button" class="btn" data-close>Отмена</button>
+            <button type="submit" class="btn primary">Отправить</button>
+          </div>
+        </form>
+      </div></dialog>`;
+    const form = root.querySelector('form');
+    const field = (name) => form.elements.namedItem(name);
+    const errorLine = root.querySelector('.error');
+    const showError = (text) => { errorLine.textContent = text; errorLine.hidden = !text; };
+    let currentKind = kind;
+    let revision = 0;
+    let sending = false;
+    const dialogHost = host;
+    const dialog = root.querySelector('dialog');
+    dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!sending) close(); });
+    dialog.showModal();
+
+    const caption = root.querySelector('.sub');
+    caption.textContent = [operation.title, operation.originalAmount || (operation.amount != null ? [operation.amount, operation.currency].filter(Boolean).join(' ') : ''),
+      operation.bankCategory, operation.status === 'HOLD' ? 'В обработке' : '',
+      !kind ? 'Выберите тип операции.' : '',
+      !rubles ? 'Укажите сумму в рублях.' : '',
+      !operation.id ? 'У этой строки нет номера операции. При повторном открытии истории проверьте, добавляли ли вы её.' : '',
+    ].filter(Boolean).join(' · ');
+    field('amount').value = rubles && operation.amount != null ? String(operation.amount).replace('.', ',') : '';
+    field('date').value = operation.dateTime || '';
+    field('description').value = operation.title;
+    root.querySelector('.scrim').addEventListener('mousedown', (event) => { if (!sending && event.target === event.currentTarget) close(); });
+    root.querySelector('[data-close]').addEventListener('click', close);
+    form.addEventListener('keydown', (event) => { if (!sending && event.key === 'Escape') close(); event.stopPropagation(); });
+    field('category').addEventListener('change', () => { root.querySelector('.food').hidden = field('category').value !== FOOD; });
+
+    async function loadCategories() {
+      const version = ++revision;
+      const select = field('category');
+      select.replaceChildren(new Option(currentKind ? 'Загружаем…' : 'Сначала выберите тип', ''));
+      root.querySelector('.food').hidden = true;
+      root.querySelectorAll('[data-kind]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.kind === currentKind)));
+      if (!currentKind) return;
+      const [list, suggestion] = await Promise.all([ask({ type: 'categories', kind: currentKind }), currentKind === 'EXPENSE' ? ask({ type: 'suggestion', description: operation.title }) : null]);
+      if (version !== revision || !dialogHost.isConnected) return;
+      if (!list || !list.ok) { select.innerHTML = '<option value="">Нет связи с fin</option>'; showError(list ? list.error : 'Расширение не отвечает'); return; }
+      showError('');
+      select.replaceChildren(new Option('Выберите…', ''), ...list.data.map((name) => new Option(name, name)));
+      const suggested = suggestion && suggestion.ok && suggestion.data ? suggestion.data : null;
+      const byBank = list.data.find((name) => operation.bankCategory && name.toLowerCase() === operation.bankCategory.toLowerCase());
+      select.value = (suggested && list.data.includes(suggested.category) ? suggested.category : byBank) || '';
+      if (suggested && suggested.foodSubcategory) field('food').value = suggested.foodSubcategory;
+      root.querySelector('.food').hidden = select.value !== FOOD;
+    }
+
+    root.querySelectorAll('[data-kind]').forEach((button) => button.addEventListener('click', () => { currentKind = button.dataset.kind; void loadCategories(); }));
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (sending || !event.isTrusted) return;
+      if (!currentKind) { showError('Выберите доход или расход'); return; }
+      const raw = field('amount').value.trim().replace(/\s/g, '');
+      if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) { showError('Введите сумму в рублях и копейках'); return; }
+      const amount = Number(raw.replace(',', '.'));
+      if (!Number.isFinite(amount) || amount <= 0) { showError('Сумма должна быть больше нуля'); return; }
+      if (!field('category').value) { showError('Выберите категорию'); return; }
+      if (!field('date').value) { showError('Укажите дату'); return; }
+      const submit = form.querySelector('[type=submit]');
+      sending = true;
+      submit.disabled = true;
+      root.querySelector('[data-close]').disabled = true;
+      const answer = await ask({ type: 'send', payload: {
+        type: currentKind,
+        category: field('category').value,
+        amount,
+        transactionDate: field('date').value,
+        description: field('description').value.trim(),
+        foodSubcategory: field('category').value === FOOD ? field('food').value : null,
+        externalId,
+      } });
+      const conflict = answer?.status === 409 ? await ask({ type: 'known', ids: [externalId] }) : null;
+      if (answer?.ok || conflict?.data?.includes(externalId)) {
+        sent.add(externalId);
+        if (host === dialogHost) close();
+        decorate();
+        return;
+      }
+      sending = false;
+      root.querySelector('[data-close]').disabled = false;
+      submit.disabled = false;
+      showError(answer ? answer.error : 'Расширение не отвечает. Перезагрузите страницу.');
+    });
+
+    if (operation.id) {
+      const known = await ask({ type: 'known', ids: [externalId] });
+      if (known?.ok && known.data.includes(externalId)) {
+        sent.add(externalId);
+        if (host === dialogHost) close();
+        decorate();
+        return;
+      }
+    }
+    if (host !== dialogHost) return;
+    await loadCategories();
+    if (host === dialogHost) (kind ? field('category') : root.querySelector('[data-kind]')).focus();
+  }
+})();

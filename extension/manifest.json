@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Операции в .fin",
+  "version": "1.1.0",
+  "description": "Добавляет кнопку для проверки, редактирования и отправки операций из Альфа-Онлайн и Т-Банка в fin.kirzhq.ru.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://fin.kirzhq.ru/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "action": { "default_title": "Настройки .fin", "default_popup": "options.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://web.alfabank.ru/*", "https://www.tbank.ru/mybank/*", "https://tbank.ru/mybank/*"],
+      "js": ["page.js"],
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://web.alfabank.ru/*", "https://www.tbank.ru/mybank/*", "https://tbank.ru/mybank/*"],
+      "js": ["content.js"]
+    }
+  ],
+  "icons": { "128": "icon.png" }
+}
