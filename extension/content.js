@@ -4,6 +4,30 @@
   const CELL = bank === 'alfa' ? '[data-test-id="operation-cell"]' : '[data-qa-type="atom-operations-feed-operation-root"]';
   const FOOD = 'Еда';
   const FOOD_SUBCATEGORIES = ['Продукты', 'Доставка из ресторанов', 'Доставка из магазина', 'Ресторан', 'Перекус', 'Готовая еда'];
+  const EXPENSE_MERCHANTS = [
+    [/^(яндекс еда|деливери|delivery club)( |$)/, FOOD, 'Доставка из ресторанов'],
+    [/^(самокат|яндекс лавка|купер|вкусвилл доставка)( |$)/, FOOD, 'Доставка из магазина'],
+    [/^(яндекс (такси|go|драйв)|ситимобил|whoosh|юрент)( |$)/, 'Такси/самики'],
+    [/^(ozon|озон|wildberries|вайлдберриз|яндекс маркет)( |$)/, 'Маркетплейсы'],
+  ];
+  const EXPENSE_CATEGORIES = [
+    [/^(супермаркеты|продукты(?: питания)?|продовольственные магазины)$/, FOOD, 'Продукты'],
+    [/^(фастфуд|фаст фуд|быстрое питание)$/, FOOD, 'Перекус'],
+    [/^(рестораны|кафе|рестораны и кафе|кафе и рестораны|общепит)$/, FOOD, 'Ресторан'],
+    [/^(доставка еды|доставка из ресторанов)$/, FOOD, 'Доставка из ресторанов'],
+    [/^(одежда(?: и обувь)?|красота|косметика|салоны красоты)$/, 'Красота и одежда'],
+    [/^(автоуслуги|автозапчасти|азс|топливо|парковки|автомобиль|авто)$/, 'Машина'],
+    [/^(такси|самокаты|каршеринг)$/, 'Такси/самики'],
+    [/^(общественный транспорт|метро|жд билеты)$/, 'Транспорт'],
+    [/^(аптеки|медицина|медицинские услуги)$/, 'Здоровье'],
+    [/^(связь|мобильная связь|телекоммуникации|интернет)$/, 'Интернет и связь'],
+    [/^(товары для дома|дом и ремонт|строительство и ремонт)$/, 'Для дома'],
+    [/^(развлечения|кино|кинотеатры|музыка|спорт)$/, 'Досуг'],
+    [/^(образование|обучение)$/, 'Саморазвитие'],
+  ];
+  const INCOME_CATEGORIES = [
+    [/(?:^| )(зарплата|заработная плата|зарплатный перевод)(?: |$)/, 'ЗП'],
+  ];
   const sent = new Set();
   const checked = new Set();
   const rows = new WeakMap();
@@ -12,6 +36,34 @@
     try { return await chrome.runtime.sendMessage(message); }
     catch { return { ok: false, error: 'Перезагрузите страницу банка и попробуйте снова.' }; }
   };
+
+  function normalize(text) {
+    return String(text ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  }
+
+  function chooseCategory(names, operation, kind, previous) {
+    const available = new Map(names.map((name) => [normalize(name), name]));
+    const fromHistory = available.get(normalize(previous?.category));
+    if (fromHistory) return { name: fromHistory, food: previous.foodSubcategory };
+
+    const bankCategory = normalize(operation.bankCategory);
+    const title = normalize(operation.title);
+    const exact = bankCategory && available.get(bankCategory);
+    if (exact) return { name: exact };
+
+    const rules = kind === 'INCOME'
+      ? [[INCOME_CATEGORIES, bankCategory + ' ' + title]]
+      : [[EXPENSE_MERCHANTS, title], [EXPENSE_CATEGORIES, bankCategory]];
+    for (const [group, text] of rules) {
+      for (const [pattern, target, food] of group) {
+        const name = available.get(normalize(target));
+        if (name && pattern.test(text)) return { name, food };
+      }
+    }
+
+    const fallback = kind === 'INCOME' ? 'Прочие источники' : 'Прочее';
+    return { name: available.get(normalize(fallback)) || '' };
+  }
 
   function identity(cell, operation) {
     if (operation.id) return bank + ':' + operation.id;
@@ -247,10 +299,9 @@
       }
       showError('');
       select.replaceChildren(new Option('Выберите…', ''), ...list.data.map((name) => new Option(name, name)));
-      const suggested = suggestion && suggestion.ok && suggestion.data ? suggestion.data : null;
-      const byBank = list.data.find((name) => operation.bankCategory && name.toLowerCase() === operation.bankCategory.toLowerCase());
-      select.value = (suggested && list.data.includes(suggested.category) ? suggested.category : byBank) || '';
-      if (suggested && suggested.foodSubcategory) field('food').value = suggested.foodSubcategory;
+      const chosen = chooseCategory(list.data, operation, currentKind, suggestion?.ok ? suggestion.data : null);
+      select.value = chosen.name;
+      field('food').value = FOOD_SUBCATEGORIES.includes(chosen.food) ? chosen.food : 'Перекус';
       root.querySelector('.food').hidden = select.value !== FOOD;
     }
 

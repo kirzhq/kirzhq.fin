@@ -60,6 +60,7 @@
     return { id: bankId(row.dataset.operationId || op?.operationId || op?.id), title: title || headings[0] || '',
       amount: value ? Number(value[2].replace(/\s/g, '').replace(',', '.')) : null,
       currency: value ? 'RUB' : '', originalAmount: raw, dateTime: groupDay(row),
+      bankCategory: row.querySelector('[data-qa-type="atom-operations-feed-operation-subtitle"]')?.textContent.trim(),
       direction: value?.[1] === '+' ? 'INCOME' : ['−', '-'].includes(value?.[1]) ? 'EXPENSE' : '' };
   }
 
