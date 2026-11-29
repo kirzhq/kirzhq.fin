@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Операции в .fin</title>
+  <style>
+    body { margin: 0; padding: 18px; width: 320px; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #171A1D; color: #ECEEF0; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    p { margin: 0 0 12px; color: #9BA1A8; font-size: 13px; }
+    label { display: grid; gap: 5px; font-size: 13px; color: #9BA1A8; }
+    input { font: inherit; color: #ECEEF0; background: #101214; border: 1px solid #2A2F33; border-radius: 10px; padding: 9px 11px; }
+    button { margin-top: 12px; font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 9px 16px; background: #7D9BFF; color: #0D1120; cursor: pointer; }
+    #status { margin-top: 10px; min-height: 1.4em; }
+    .ok { color: #4CC48A; } .bad { color: #FF6B52; }
+  </style>
+</head>
+<body>
+  <h1>Операции в .fin</h1>
+  <p>Токен для fin.kirzhq.ru: тот же, что для Команд на iPhone (SHORTCUT_API_TOKEN). Хранится только в этом браузере.</p>
+  <form id="form">
+    <label>Токен<input id="token" type="password" autocomplete="off"></label>
+    <button type="submit">Сохранить и проверить</button>
+  </form>
+  <p id="status" role="status"></p>
+  <script src="options.js"></script>
+</body>
+</html>
