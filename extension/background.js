@@ -25,6 +25,11 @@ async function call(path, init = {}, candidate = '') {
     throw new Error('Не удалось открыть fin.kirzhq.ru. Проверьте, открывается ли сайт в Chrome.');
   }
   if (response.status === 401) throw new Error('fin не принял токен. Проверьте его в настройках расширения.');
+  if (response.status === 403) {
+    const error = new Error('Сервер .fin запретил запрос расширения. Проверьте подключение в настройках расширения.');
+    error.status = 403;
+    throw error;
+  }
   if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
   if (!response.ok) {
@@ -46,6 +51,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === 'connect' && _sender.url === chrome.runtime.getURL('options.html')) {
     const candidate = message.candidate;
     call('/categories?type=EXPENSE', {}, candidate).then(async (data) => {
+      await call('/transactions/known', { method: 'POST', body: '[]' }, candidate);
       if (candidate) await chrome.storage.local.set({ finToken: candidate });
       reply({ ok: true, data });
     }).catch((error) => reply({ ok: false, error: error.message }));
